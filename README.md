@@ -1,8 +1,8 @@
 # bcnr
 
-[![Go version](https://img.shields.io/github/go-mod/go-version/ibfavas/bcnr)](go.mod)
+[![Go version](https://img.shields.io/badge/go-1.22+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](go.mod)
-[![Release](https://img.shields.io/github/v/release/ibfavas/bcnr?label=release)](https://github.com/ibfavas/bcnr/releases)
+[![Release](https://img.shields.io/badge/release-v0.0.1-blue)](https://github.com/ibfavas/bcnr/releases/tag/v0.0.1)
 
 Offline triage for `.pcap` and `.pcapng` files, written in one Go file with no dependencies outside the standard library. No libpcap, no CGO, no packages to vend. Drop the binary on an analyst box or a jump host and run it.
 
