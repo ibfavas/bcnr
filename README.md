@@ -21,38 +21,6 @@ A live 3,403-packet Linux SLL2 capture on a normal desktop produced `HIGH=0 MEDI
 
 The parser streams with `bufio.Reader`; it does not load the capture into memory. Per-flow state is capped (beacon samples, scan/sweep events, tracked connections, tunneling subdomains) so long captures do not grow without bound.
 
-## Install
-
-```sh
-# Go toolchain
-go install github.com/ibfavas/bcnr@latest
-
-# Prebuilt binary, verifies SHA-256, installs to ~/.local/bin (no sudo)
-curl -fsSL https://raw.githubusercontent.com/ibfavas/bcnr/main/install.sh | sh
-
-# From a checkout
-go build -o bcnr . && ./bcnr capture.pcap
-```
-
-`install.sh` downloads the release archive for your OS/arch, checks it against `sha256sums.txt`, and stops if the checksum does not match. It never needs root.
-
-## Usage
-
-```sh
-bcnr [flags] <capture.pcap|capture.pcapng>
-```
-
-| Flag | Description |
-|---|---|
-| `--json` | Structured JSON output for piping into other tools |
-| `--iocs` | Print deduplicated external IPs and domains only, one per line |
-| `--min-sev <info\|medium\|high>` | Minimum finding severity included in the Findings table and JSON (default `info`) |
-| `--top <n>` | Cap rows per table (default `10`) |
-| `--no-color` | Disable ANSI colors |
-| `--version` | Print version |
-
-Flags can appear before or after the capture path.
-
 ## Sample output
 
 From the 118-packet synthetic capture used by the test suite:
@@ -149,6 +117,90 @@ External IOCs
 ```
 
 JA3 is the MD5 of `SSLVersion,Ciphers,Extensions,EllipticCurves,ECPointFormats` in decimal with dash separators. GREASE values are skipped.
+
+## How it works
+
+Everything runs in one pass. The reader hands each frame to the decoder, decoders update a small set of flow and protocol counters, and detectors read that state once at the end. Findings never interrupt parsing.
+
+```mermaid
+flowchart LR
+    In["capture.pcap / .pcapng"] --> Buf["bufio.Reader<br/>reused packet buffer"]
+    Buf --> Fmt{"magic"}
+    Fmt -->|pcap| Pcap["global header<br/>LE/BE, microsecond or nanosecond"]
+    Fmt -->|pcapng| Png["SHB / IDB / EPB<br/>section endianness, if_tsresol"]
+    Pcap --> Link["link layer<br/>Ethernet / VLAN / SLL / SLL2 / raw IP"]
+    Png --> Link
+    Link --> IP["IPv4 / IPv6<br/>extension headers, non-first fragments skipped"]
+    IP --> L4["TCP / UDP / ICMP / ICMPv6"]
+    L4 --> App["DNS / HTTP / FTP<br/>TLS ClientHello"]
+    L4 --> State["analyzer state<br/>talkers, SYN events, connection bytes, exfil counters"]
+    App --> State
+    State --> Fin["finalize<br/>detectors, dedup, severity sort"]
+    Fin --> Out["Unicode tables / --json / --iocs"]
+```
+
+Which inputs feed which detector:
+
+```mermaid
+flowchart TD
+    Pk["packets"] --> Scan["Port Scan / Host Sweep<br/>60s sliding window, TCP SYN only"]
+    Pk --> Beacon["C2 Beaconing<br/>connection intervals + packet size"]
+    Pk --> Exfil["Exfiltration<br/>out/in ratio + volume tier"]
+    Pk --> Mismatch["Port-Protocol Mismatch<br/>SSH / HTTP / TLS on wrong port"]
+    Dns["DNS queries and answers"] --> Tun["DNS Tunneling<br/>label entropy per base domain"]
+    Dns --> Nx["NXDOMAIN Flood<br/>count, ratio, distinct base domains"]
+    Http["HTTP requests"] --> Bare["HTTP Bare IP<br/>Host literal, port, response size"]
+    Http --> Cred["HTTP Basic Auth / FTP credentials"]
+    Tls["TLS ClientHello"] --> BareTls["TLS Bare IP / No SNI<br/>SNI type, port, volume"]
+    Scan --> F["Finding<br/>severity + evidence + Wireshark filter"]
+    Beacon --> F
+    Exfil --> F
+    Mismatch --> F
+    Tun --> F
+    Nx --> F
+    Bare --> F
+    Cred --> F
+    BareTls --> F
+```
+
+A few rules that shape the output:
+
+- State is bounded. Beacon samples, scan/sweep events, tracked connections, and tunneling subdomains per base all have caps, so memory stays flat on long captures.
+- Flow detectors classify addresses once. Loopback, RFC 1918, link-local, multicast, and CGNAT (`100.64.0.0/10`) never count as external. Loopback packets are also skipped by the HTTP bare-IP, TLS bare-IP/no-SNI, and mismatch detectors.
+- Findings are grouped before display. Mismatch rows collapse across ephemeral client ports, and each row keeps a count in the evidence column.
+- Every finding carries a Wireshark display filter, so a high row is a pointer to check, not a verdict.
+
+## Install
+
+```sh
+# Go toolchain
+go install github.com/ibfavas/bcnr@latest
+
+# Prebuilt binary, verifies SHA-256, installs to ~/.local/bin (no sudo)
+curl -fsSL https://raw.githubusercontent.com/ibfavas/bcnr/main/install.sh | sh
+
+# From a checkout
+go build -o bcnr . && ./bcnr capture.pcap
+```
+
+`install.sh` downloads the release archive for your OS/arch, checks it against `sha256sums.txt`, and stops if the checksum does not match. It never needs root.
+
+## Usage
+
+```sh
+bcnr [flags] <capture.pcap|capture.pcapng>
+```
+
+| Flag | Description |
+|---|---|
+| `--json` | Structured JSON output for piping into other tools |
+| `--iocs` | Print deduplicated external IPs and domains only, one per line |
+| `--min-sev <info\|medium\|high>` | Minimum finding severity included in the Findings table and JSON (default `info`) |
+| `--top <n>` | Cap rows per table (default `10`) |
+| `--no-color` | Disable ANSI colors |
+| `--version` | Print version |
+
+Flags can appear before or after the capture path.
 
 ## Detections and thresholds
 
